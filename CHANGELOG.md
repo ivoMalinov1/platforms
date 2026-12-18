@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Remove `-auto-approve` from `make up` and `make down`, Terraform now shows the plan and asks for confirmation
 - Update README to describe the plan and confirm workflow
+- Restructure README into big picture, architecture diagram, component descriptions, how the components work together, and run instructions
 
 ## [0.1.1] - 2026-12-18
 
