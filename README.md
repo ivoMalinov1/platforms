@@ -15,7 +15,7 @@ A **local platform-in-a-box**: a complete Kubernetes platform that runs on your 
 
 ## Big picture
 
-The goal is to practise how real platform teams work (Infrastructure as Code, containers, Kubernetes, monitoring, CI) without a cloud account.
+The goal is to build a POC app (Infrastructure as Code, containers, Kubernetes, monitoring, CI) without a cloud account.
 
 There are three layers, and each builds on the one before:
 
