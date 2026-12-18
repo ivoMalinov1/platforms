@@ -51,11 +51,34 @@ platforms/
 | [Helm](https://helm.sh/) | Used by the Terraform Helm provider |
 | Python 3.12+ | Running the app tests locally |
 
+Install them for your OS:
+
+**macOS** (Homebrew)
+
 ```bash
 brew install terraform kind kubectl helm
+brew install --cask docker
 ```
 
+**Windows** (PowerShell, using [winget](https://learn.microsoft.com/windows/package-manager/winget/))
+
+```powershell
+winget install Docker.DockerDesktop
+winget install Hashicorp.Terraform
+winget install Kubernetes.kind
+winget install Kubernetes.kubectl
+winget install Helm.Helm
+winget install Python.Python.3.12
+winget install GnuWin32.Make   # optional, only needed for the make targets
+```
+
+Alternatives to winget: `choco install terraform kind kubernetes-cli kubernetes-helm make` or `scoop install terraform kind kubectl helm make`.
+
+On Windows, enable the **WSL 2 backend** in Docker Desktop (Settings → General) and open a new terminal after installing so the tools are on your `PATH`. Verify with `docker version`, `terraform -version`, `kind version`, `kubectl version --client` and `helm version`.
+
 Ports **80** and **443** on your machine must be free.
+
+> **Tip for Windows users:** you can also run everything inside [WSL 2](https://learn.microsoft.com/windows/wsl/install) (for example Ubuntu) and follow the macOS/Linux instructions there. Docker Desktop must have WSL integration enabled for that distribution.
 
 ## Terraform backend (HCP Terraform)
 
@@ -69,6 +92,8 @@ To use local state instead, remove the `cloud {}` block.
 
 ## Quick start
 
+**macOS / Linux / WSL**
+
 ```bash
 make test    # run the app unit tests
 make up      # create the cluster and install the platform (about 5-10 minutes)
@@ -76,7 +101,38 @@ make app     # build the image, load it into kind and deploy it
 curl http://app.localtest.me/health
 ```
 
-If the first `make up` fails because the Helm provider cannot find the kubeconfig, create the cluster first and then apply the rest:
+**Windows (PowerShell, without `make`)**
+
+Run these from the repository root. They are the same commands the Makefile runs.
+
+```powershell
+# test: run the app unit tests
+cd app
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+pytest
+deactivate
+cd ..
+
+# up: create the cluster and install the platform (about 5-10 minutes)
+cd terraform
+terraform init
+terraform apply -auto-approve
+cd ..
+
+# app: build the image, load it into kind and deploy it
+docker build -t demo-app:local app
+kind load docker-image demo-app:local --name platform
+kubectl apply -f k8s/app.yaml
+kubectl -n demo rollout restart deploy/demo-app
+
+curl.exe http://app.localtest.me/health
+```
+
+If PowerShell blocks the venv activation script, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
+
+If the first `make up` (or `terraform apply`) fails because the Helm provider cannot find the kubeconfig, create the cluster first and then apply the rest:
 
 ```bash
 cd terraform
@@ -94,12 +150,23 @@ terraform apply
 
 Argo CD initial password:
 
+macOS / Linux / WSL:
+
 ```bash
 kubectl -n argocd get secret argocd-initial-admin-secret \
   -o jsonpath='{.data.password}' | base64 -d
 ```
 
+Windows (PowerShell):
+
+```powershell
+$b64 = kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}'
+[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64))
+```
+
 ## Make targets
+
+The Makefile is for macOS, Linux and WSL. On Windows without `make`, use the PowerShell commands in [Quick start](#quick-start) (for cleanup: `cd terraform; terraform destroy -auto-approve`).
 
 | Target | Description |
 | --- | --- |
@@ -130,7 +197,10 @@ Example: `terraform apply -var enable_argocd=false`.
 
 ## Troubleshooting
 
-- **Ports 80/443 in use**: change `host_port` in the kind config in `terraform/main.tf` (for example 8080) and use `app.localtest.me:8080`.
+- **Ports 80/443 in use**: change `host_port` in the kind config in `terraform/main.tf` (for example 8080) and use `app.localtest.me:8080`. On Windows, find the process with `netstat -ano | findstr ":80 "` (IIS, the "World Wide Web Publishing Service" or Skype are common culprits).
+- **Windows: Docker not reachable or `kind` fails to start**: make sure Docker Desktop is running with the WSL 2 backend and has enough memory. Memory is set in `%UserProfile%\.wslconfig` (`[wsl2]` section, `memory=6GB`), then run `wsl --shutdown` and restart Docker Desktop.
+- **Windows: `make` not found**: use the PowerShell commands in [Quick start](#quick-start), or run from WSL.
+- **Windows: `app.localtest.me` does not resolve**: some corporate DNS or VPN setups block DNS answers pointing to `127.0.0.1`. Add the hosts to `C:\Windows\System32\drivers\etc\hosts` (as administrator): `127.0.0.1 app.localtest.me grafana.localtest.me argocd.localtest.me`.
 - **Pods pending or OOMKilled**: increase Docker Desktop memory (6 GB or more recommended).
 - **Helm provider error on first apply**: see the `-target` workaround in [Quick start](#quick-start).
 - **State lost**: if state is gone, remove the cluster manually with `kind delete cluster --name platform`.
@@ -138,7 +208,11 @@ Example: `terraform apply -var enable_argocd=false`.
 ## Cleanup
 
 ```bash
-make down
+make down    # macOS / Linux / WSL
+```
+
+```powershell
+cd terraform; terraform destroy -auto-approve    # Windows (PowerShell)
 ```
 
 ## Roadmap
