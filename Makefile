@@ -1,9 +1,12 @@
 CLUSTER ?= platform
 
-.PHONY: up app test down
+.PHONY: plan up app test down
+
+plan:
+	cd terraform && terraform init && terraform plan
 
 up:
-	cd terraform && terraform init && terraform apply -auto-approve
+	cd terraform && terraform init && terraform apply
 
 app:
 	docker build -t demo-app:local app
@@ -15,4 +18,4 @@ test:
 	cd app && pip install -q -r requirements.txt && pytest
 
 down:
-	cd terraform && terraform destroy -auto-approve
+	cd terraform && terraform destroy
