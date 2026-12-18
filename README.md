@@ -2,31 +2,140 @@
 
 [![ci](https://github.com/ivoMalinov1/platforms/actions/workflows/ci.yml/badge.svg)](https://github.com/ivoMalinov1/platforms/actions/workflows/ci.yml)
 
-A **local platform-in-a-box**: a complete, free, cloud-free Kubernetes platform that runs on your laptop and is provisioned entirely with Infrastructure as Code.
+A **local platform-in-a-box**: a complete Kubernetes platform that runs on your laptop, costs nothing and is built entirely from code.
 
-Terraform creates a [kind](https://kind.sigs.k8s.io/) cluster and installs the platform components with Helm. A small Python (FastAPI) service is then built with Docker and deployed on top, with metrics scraped by Prometheus and visualised in Grafana.
+## Contents
 
-## Features
+1. [Big picture](#big-picture)
+2. [Architecture](#architecture)
+3. [How each component works](#how-each-component-works)
+4. [How the components work together](#how-the-components-work-together)
+5. [Repository layout](#repository-layout)
+6. [Run it](#run-it)
 
-- **Infrastructure as Code**: cluster and platform services are declared in Terraform.
-- **Local Kubernetes**: a two-node kind cluster (control plane + worker), no cloud account needed.
-- **Ingress**: ingress-nginx with wildcard DNS via `localtest.me`, so no `/etc/hosts` edits.
-- **Observability**: kube-prometheus-stack (Prometheus + Grafana), with the demo app scraped through a `ServiceMonitor`.
-- **GitOps ready**: Argo CD installed and exposed through the ingress.
-- **Remote state**: Terraform state is stored in HCP Terraform (free tier), with local execution.
-- **CI**: GitHub Actions runs tests, a Docker build and Terraform format/validate checks.
+## Big picture
+
+The goal is to practise how real platform teams work (Infrastructure as Code, containers, Kubernetes, monitoring, CI) without a cloud account.
+
+There are three layers, and each builds on the one before:
+
+| Layer | Question it answers | Built with |
+| --- | --- | --- |
+| **1. Infrastructure** | Where does everything run? | Terraform creates a local Kubernetes cluster (kind) and installs the platform tools (ingress, monitoring, Argo CD) with Helm |
+| **2. Application** | What do we run? | A small Python (FastAPI) web service, packaged as a Docker image |
+| **3. Deployment** | How does it run, and how do we reach and watch it? | Kubernetes manifests: Deployment, Service, Ingress, ServiceMonitor |
+
+Around them: a **Makefile** to run the steps, **GitHub Actions** to check the code, and **HCP Terraform** to store the Terraform state.
 
 ## Architecture
 
+```mermaid
+flowchart LR
+  dev(["Developer<br/>make / terraform / kubectl"])
+  hcp[("HCP Terraform<br/>remote state")]
+  tf["Terraform<br/>kind + helm providers"]
+  gh["GitHub Actions CI<br/>tests, docker build, terraform validate"]
+
+  subgraph docker["Docker Desktop"]
+    subgraph kind["kind cluster (Kubernetes)"]
+      ing["ingress-nginx<br/>ports 80 / 443"]
+      subgraph demo["namespace: demo"]
+        app["demo-app (FastAPI x2)<br/>/health /metrics"]
+      end
+      subgraph mon["namespace: monitoring"]
+        prom["Prometheus"]
+        graf["Grafana"]
+      end
+      subgraph argo["namespace: argocd"]
+        argocd["Argo CD"]
+      end
+    end
+  end
+
+  dev -->|"make plan / up"| tf
+  tf -->|"state"| hcp
+  tf -->|"creates cluster, installs charts"| kind
+  dev -->|"make app: build image + kubectl apply"| demo
+  dev -->|"browser: *.localtest.me"| ing
+  ing --> app
+  ing --> graf
+  ing --> argocd
+  prom -->|"scrapes /metrics"| app
+  graf -->|"queries"| prom
+  dev -->|"git push"| gh
 ```
-                      ┌──────────────────────── kind cluster ────────────────────────┐
- browser / curl       │                                                               │
-  *.localtest.me ───► │ ingress-nginx ──┬─► demo-app (FastAPI, 2 replicas)            │
-   (127.0.0.1:80)     │                 ├─► Grafana  ◄── Prometheus ◄── ServiceMonitor│
-                      │                 └─► Argo CD                                   │
-                      └───────────────────────────────────────────────────────────────┘
-        Terraform (kind + helm providers) ──► state in HCP Terraform
+
+The same picture as a simple layer view:
+
 ```
+   Developer ──► Makefile ──► Terraform ──► kind cluster ──► platform tools
+                    │                           ▲            (ingress, monitoring, Argo CD)
+                    │                           │
+                    └──► docker build ──► kind load ──► kubectl apply ──► demo-app
+   GitHub Actions: test · docker build · terraform validate   (never touches the cluster)
+```
+
+## How each component works
+
+### Terraform ([`terraform/`](terraform))
+Describes the infrastructure as code. It uses two providers: `kind` to create the cluster and `helm` to install software into it. [`main.tf`](terraform/main.tf) holds the resources, [`variables.tf`](terraform/variables.tf) the settings, [`outputs.tf`](terraform/outputs.tf) the printed URLs and [`versions.tf`](terraform/versions.tf) the pinned provider versions and the state backend. `terraform plan` shows what would change, and `terraform apply` makes it happen after you confirm.
+
+### HCP Terraform (state)
+Terraform must remember what it created. That memory is the *state*. Here it is stored in HCP Terraform (free tier) instead of a file on your laptop. The workspace uses **Local execution**, so HCP only stores and locks the state while the commands run on your machine.
+
+### kind (Kubernetes in Docker)
+[kind](https://kind.sigs.k8s.io/) runs a real Kubernetes cluster inside Docker containers: one control-plane node and one worker. It forwards your laptop's ports 80 and 443 into the cluster so you can reach services from a browser.
+
+### ingress-nginx
+The front door of the cluster. It receives HTTP on port 80 and routes each request to the right service by hostname (`app.…`, `grafana.…`, `argocd.…`). The domain `localtest.me` and all its subdomains resolve to `127.0.0.1`, so no hosts-file edits are needed.
+
+### Prometheus and Grafana
+Installed together as `kube-prometheus-stack`. **Prometheus** periodically collects metrics from targets. **Grafana** draws dashboards from them. Prometheus finds the demo app through a `ServiceMonitor` object.
+
+### Argo CD
+A GitOps controller: it compares what is in a Git repository with what runs in the cluster and can keep them in sync. It is **installed but not yet used**; the demo app is currently deployed with `kubectl apply`. Managing the app with Argo CD is on the roadmap.
+
+### The demo app ([`app/`](app))
+A FastAPI service in [`main.py`](app/main.py) with `/` (hello), `/health` (used by Kubernetes probes) and `/metrics` (Prometheus format). The tests are in [`app/tests/`](app/tests).
+
+### Docker image ([`app/Dockerfile`](app/Dockerfile))
+Packages the app: a Python slim base, the dependencies, the code, a non-root user, and uvicorn as the start command. `kind load` copies the built image into the cluster nodes, so no registry is needed.
+
+### Kubernetes manifests ([`k8s/app.yaml`](k8s/app.yaml))
+Describes how the app runs:
+- **Namespace** `demo` isolates it.
+- **Deployment** runs 2 replicas with health probes and resource limits, and replaces pods that die.
+- **Service** gives the pods one stable internal address.
+- **Ingress** maps `app.localtest.me` to that Service.
+- **ServiceMonitor** tells Prometheus to scrape `/metrics`.
+
+### Makefile
+Short commands for the steps: `plan`, `up`, `app`, `test`, `down`. Details are in [Make targets](#make-targets).
+
+### GitHub Actions CI ([`ci.yml`](.github/workflows/ci.yml))
+On every push and pull request, three jobs run: `python` (pytest), `docker` (image builds) and `terraform` (format check and validate). CI only verifies the code; it never creates a cluster. It uses an inline checkout step because this repository uses the SHA-256 Git format, which `actions/checkout` does not support.
+
+## How the components work together
+
+**1. Provision (`make up`).** Terraform creates the kind cluster, then installs ingress-nginx, then monitoring and Argo CD. The order matters: monitoring brings the `ServiceMonitor` type that the app's manifest needs, and the ingress must exist before anything is exposed. State is saved to HCP Terraform.
+
+**2. Deploy (`make app`).** Docker builds the image, `kind load` copies it into the cluster, and `kubectl apply` creates the namespace, Deployment, Service, Ingress and ServiceMonitor.
+
+**3. Serve a request.**
+
+```
+browser: http://app.localtest.me/health
+  → localtest.me resolves to 127.0.0.1:80 (your laptop)
+  → Docker port mapping → kind node
+  → ingress-nginx matches the Ingress rule (host = app.localtest.me)
+  → Service demo-app → one of the 2 pods → FastAPI answers {"status":"ok"}
+```
+
+**4. Observe.** Prometheus reads the `ServiceMonitor`, scrapes `/metrics` from each pod, and Grafana charts the data.
+
+**5. Verify.** On every push, GitHub Actions runs the tests, builds the image and validates the Terraform code.
+
+**6. Clean up (`make down`).** Terraform destroys everything it created, based on the stored state.
 
 ## Repository layout
 
@@ -37,10 +146,12 @@ platforms/
 ├── k8s/                   # Kubernetes manifests for the demo app
 ├── .github/workflows/     # CI pipeline
 ├── CHANGELOG.md           # Release notes
-└── Makefile               # Shortcuts: up / app / test / down
+└── Makefile               # Shortcuts: plan / up / app / test / down
 ```
 
-## Prerequisites
+## Run it
+
+### Prerequisites
 
 | Tool | Purpose |
 | --- | --- |
@@ -80,7 +191,7 @@ Ports **80** and **443** on your machine must be free.
 
 > **Tip for Windows users:** you can also run everything inside [WSL 2](https://learn.microsoft.com/windows/wsl/install) (for example Ubuntu) and follow the macOS/Linux instructions there. Docker Desktop must have WSL integration enabled for that distribution.
 
-## Terraform backend (HCP Terraform)
+### Terraform backend (HCP Terraform)
 
 State is stored in HCP Terraform, configured in [`terraform/versions.tf`](terraform/versions.tf):
 
@@ -90,7 +201,7 @@ State is stored in HCP Terraform, configured in [`terraform/versions.tf`](terraf
 
 To use local state instead, remove the `cloud {}` block.
 
-## Quick start
+### Quick start
 
 **macOS / Linux / WSL**
 
@@ -144,7 +255,7 @@ terraform apply -target=kind_cluster.this
 terraform apply
 ```
 
-## Endpoints
+### Endpoints
 
 | Service | URL | Credentials |
 | --- | --- | --- |
@@ -168,7 +279,7 @@ $b64 = kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.d
 [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64))
 ```
 
-## Make targets
+### Make targets
 
 The Makefile is for macOS, Linux and WSL. On Windows without `make`, use the PowerShell commands in [Quick start](#quick-start) (for cleanup: `cd terraform; terraform destroy`).
 
@@ -180,7 +291,7 @@ The Makefile is for macOS, Linux and WSL. On Windows without `make`, use the Pow
 | `make app` | Build the Docker image, load it into kind, apply manifests, restart the deployment |
 | `make down` | `terraform destroy`, removing the cluster and all releases; asks for confirmation |
 
-## Configuration
+### Configuration
 
 Terraform variables in [`terraform/variables.tf`](terraform/variables.tf):
 
@@ -192,15 +303,7 @@ Terraform variables in [`terraform/variables.tf`](terraform/variables.tf):
 
 Example: `terraform apply -var enable_argocd=false`.
 
-## Continuous integration
-
-[`ci.yml`](.github/workflows/ci.yml) runs on every push and pull request:
-
-- **python**: install dependencies and run `pytest`
-- **docker**: build the app image
-- **terraform**: `fmt -check` and `validate`
-
-## Troubleshooting
+### Troubleshooting
 
 - **Ports 80/443 in use**: change `host_port` in the kind config in `terraform/main.tf` (for example 8080) and use `app.localtest.me:8080`. On Windows, find the process with `netstat -ano | findstr ":80 "` (IIS, the "World Wide Web Publishing Service" or Skype are common culprits).
 - **Windows: Docker not reachable or `kind` fails to start**: make sure Docker Desktop is running with the WSL 2 backend and has enough memory. Memory is set in `%UserProfile%\.wslconfig` (`[wsl2]` section, `memory=6GB`), then run `wsl --shutdown` and restart Docker Desktop.
@@ -210,7 +313,7 @@ Example: `terraform apply -var enable_argocd=false`.
 - **Helm provider error on first apply**: see the `-target` workaround in [Quick start](#quick-start).
 - **State lost**: if state is gone, remove the cluster manually with `kind delete cluster --name platform`.
 
-## Cleanup
+### Cleanup
 
 ```bash
 make down    # macOS / Linux / WSL
