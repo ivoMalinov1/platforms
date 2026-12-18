@@ -96,10 +96,13 @@ To use local state instead, remove the `cloud {}` block.
 
 ```bash
 make test    # run the app unit tests
+make plan    # preview what Terraform will create (changes nothing)
 make up      # create the cluster and install the platform (about 5-10 minutes)
 make app     # build the image, load it into kind and deploy it
 curl http://app.localtest.me/health
 ```
+
+`make up` shows the plan and asks for confirmation: review it, then type `yes` to continue. Nothing is applied automatically.
 
 **Windows (PowerShell, without `make`)**
 
@@ -115,10 +118,11 @@ pytest
 deactivate
 cd ..
 
-# up: create the cluster and install the platform (about 5-10 minutes)
+# up: preview, then create the cluster and install the platform (about 5-10 minutes)
 cd terraform
 terraform init
-terraform apply -auto-approve
+terraform plan
+terraform apply        # shows the plan again and asks you to type "yes"
 cd ..
 
 # app: build the image, load it into kind and deploy it
@@ -166,14 +170,15 @@ $b64 = kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.d
 
 ## Make targets
 
-The Makefile is for macOS, Linux and WSL. On Windows without `make`, use the PowerShell commands in [Quick start](#quick-start) (for cleanup: `cd terraform; terraform destroy -auto-approve`).
+The Makefile is for macOS, Linux and WSL. On Windows without `make`, use the PowerShell commands in [Quick start](#quick-start) (for cleanup: `cd terraform; terraform destroy`).
 
 | Target | Description |
 | --- | --- |
 | `make test` | Install dependencies and run `pytest` for the app |
-| `make up` | `terraform init` and `apply` (cluster, ingress, monitoring, Argo CD) |
+| `make plan` | `terraform init` and `plan`: preview only, changes nothing |
+| `make up` | `terraform init` and `apply` (cluster, ingress, monitoring, Argo CD); asks for confirmation |
 | `make app` | Build the Docker image, load it into kind, apply manifests, restart the deployment |
-| `make down` | `terraform destroy`, removing the cluster and all releases |
+| `make down` | `terraform destroy`, removing the cluster and all releases; asks for confirmation |
 
 ## Configuration
 
@@ -212,7 +217,7 @@ make down    # macOS / Linux / WSL
 ```
 
 ```powershell
-cd terraform; terraform destroy -auto-approve    # Windows (PowerShell)
+cd terraform; terraform destroy    # Windows (PowerShell)
 ```
 
 ## Roadmap
